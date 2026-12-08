@@ -1387,6 +1387,88 @@ x/y, `$FFE000` the 30 objects (48 bytes: x, y, +4 live, +10 type).
     section change takes the reload as before (Open: V0.7.3 reports, 6). Measured: plane B rendered from VRAM equals the old build's
     (after its reload) at every camera position sampled every 5 px, 320 in all, on walks across each change and back; no black frame
     there; bench stages 1-6 and stage 2 co-op and Firebrand: no fault, the same speed.
+119. **Stage 1's tombstones off the ground on held frames** (`parallax.s` `par_9600`, `w3_wall`). Reported on V0.8.6
+    (ROBOT-RANDOM, all Genesis models: "the tombstones shimmering"). Fixed 91 holds the plane B scroll with the sprites on
+    a held frame (pace.c `fs_sx`/`fs_sy`), but the mountain parallax runs after that write and rewrote every row's scroll
+    from `$FF9100`, the camera the held sprites weren't drawn for: while the mountains were on screen (camera x below
+    368) a held frame showed the tombstones 1-2 px off the ground. It now takes the scroll just written (`fs_sx`/`fs_sy`);
+    stage 3's wall phase too. Measured from VRAM at each frame's end (each tombstone piece's x + the h scroll of its
+    line), stage 1 walking right, left and right again for 1,900 frames with throws: 30 of 9,428 pieces off (16 held
+    frames) before, none now. bench stages 1 and 3 x 1P/co-op/Firebrand: no fault, the same speed.
+120. **The dragon's fire is a fireball** (`mkart.py` `dfire_art`, `bossart.c` `t9_frames` 11-13 and `stone_load`, `bigman.s`
+    `skull_hook`, `skull_glue.s` `fire_anim` at `$107576` and the mark in `skull_entry`, `bmart.c`, `dragon.c` `fire`). Reported on
+    V0.8.6 (cbuosi: "dragons shoots an skull instead of ball of fire"). The fire is type 9, drawn by the type-9 draw, whose
+    port frames are the skull's (frame 0, tile `$4A0`, the skull asleep), and the port's mover (`$1074DC`) cleared the frame
+    every update. The arcade's (projectile type 9 from `$D981`, a slot from the list at `<$A8`): sprites `$7C`, `$7D`,
+    `$7E`, colour 1, 3 updates each, never flipped (planted in the arcade at Arthur's height, both ways). Now the fire
+    starts on frame 11 and steps through 11-13 (`fire_anim` over the mover's `clr.w 30(a4)`; the set-up's at `$107522`
+    gone), virtual tiles `$544`-`$54F`: stages 3 and 4 have no skulls, so the fireball sits in the skull's tiles
+    `$4A0`-`$4AB` (uploaded at every stage and life start; nothing else draws from `$4A0`-`$4B3` there: walks of both
+    stages in 1P, co-op and Firebrand, plane and sprite references); stage 6 takes it through the skulls' piece cache.
+    Stage 6 also sent every type-9 object to the skulls' code, so its fire hung in the air as an asleep skull: the fire
+    is marked (`+44` = `$D981`, cleared at its removal and at stage and life starts) and keeps the port's mover there.
+    Measured by planting a fire as `dragon.c` makes one: stages 3, 4 and 6 fly the fireball at 3.125 px a frame in
+    frames 11, 12, 13 (the stage 6 one stood still before); stages 1 and 5 identical to the last build (slots, Arthur,
+    score every 50 frames of a 2,500-frame walk); stage 6 shifts by an update at frame ~65 (it runs at about a frame an
+    update), updates a frame over 2,000 frames with three input patterns 0.9925/0.9855, 0.9955/0.9955, 0.991/0.9925.
+121. **Big Men play their own animations** (`patch_gng.py` `install_big_man_edge`: the picker at `$11B822`, the hit's
+    facing swaps at `$11B618` and `$11B624`). Reported on V0.8.6 (cbuosi: "orcs (stage 4) turn right when shooting").
+    The handler's callers number the animations 0 (walk), 2 and 4 (the pauses), 6 (the throw), 8 (the throw down) and
+    10 (hit), and the start table (`$1237E0`) has a facing-right and a facing-left word for each; the picker took the
+    table's byte offset as animation + 2 x facing, half of that, so only the walk was its own. A Big Man on Arthur's
+    floor threw with the long pause of the other facing (facing left: frame `$0F`, the right-facing stand, then
+    `$10`, the crouch) and kept it while it walked on; the throw down showed the stand for 21 frames, then the
+    crouch; the 70-frame pause was the left walk when facing right and the other pause's right frames when facing
+    left; the hit turned its facing round and back around the pick to land on a frame of its facing (a walk frame or
+    the throw). Now 2 x (animation + facing), and the hit keeps its facing. The arcade's, logged in stage 5 (slot
+    27 and 37, the first sprite code and its flip against the facing `+$0E`): the throw `$1F4` in its facing for 9
+    frames, then the walk; the throw down `$1E6` 11, `$1F6` 11, `$1E6` to the end of the 51-frame cycle; the pauses
+    `$1E4` 21, `$1E6` 31, `$1E2` 18 (70) and `$1E4` 21, `$1E6` 79 (100); the hit `$1F2` for 6 frames. The port's now,
+    same places: frames `$16`/`$15` (left/right) 9, then the walk; `$17`, `$18`, `$19` 11, 11, to the cycle's end;
+    `$0C`, `$0D`, `$0E` 21, 31, 18 and `$0F`, `$10` 21, 79; `$1E`/`$1D` for 7. Stage 2's building the same frames
+    (slot 33, both facings). Only the frame shown changes: states, positions and shots are as before.
+
+122. **Fewer scroll stalls: the sound restore and the collision ring in fewer cycles** (`speed.s` `ym_begin`/`ym_end`/
+    `ym_q`/`ym_flush` at `$11C6E6`/`$11C736`/`$11CB5C`, `scan_fast` at `$11CADC`, `ter_col`/`ter_row` for
+    `terrain.c`). Reported on V0.8.6 (ROBOT-RANDOM; Open, "Scrolling stalls"). Each top-level call of the stage 1-2 loop
+    timed on the emulated console (`tools/re/call_probe.py`, `stall_walk.py CALLS=1`) put the long updates on two
+    things. The sound driver's tick (`$8990` -> `$11C6E6`, interrupts masked) took 12-16 lines, but 44-80+ every ~30
+    frames: the restore after each sound effect (`$11CA90`, the music's cached registers sent again, ~25-200 of them)
+    scanned the 512 request bits one at a time and queued each register through `$11CB5C`, which takes the Z80 bus,
+    writes three bytes into the Z80's ring at `$A01200`, gives the bus back. Now the tick's writes go to a buffer in
+    68000 RAM (`$FF4800`-`$FF4BFF`, in the range the game never touches) and into the ring under one bus request at the
+    tick's end (and whenever 255 are waiting); the restore visits only the set bits of each request byte and writes to
+    that buffer itself. The ring gets the same bytes in the same order, its indexes and the driver's copies
+    (`$FF8400`/`$FF8401`/`$FF8408`) end the same, a full ring is waited for as before; the Z80 sees a tick's writes
+    up to ~1 ms later, inside the same frame. Writes outside the tick (sound requests, the pause) take the original
+    path. The other: the collision ring's column (or row) written at every 16 px camera step (`terrain.c`, Fixed 65)
+    cost ~23 lines in C; now ~5. The walks of the Open entry (`stall_walk.py`, 1,200 frames from the stage start,
+    right with a jump every 50, 60 and 70 frames): frames held with the camera moving, stage 1 437 of 2,970 (14.7%)
+    -> 297 of 2,991 (9.9%; the 60-frame walk 180 -> 59, the 50-frame one 163 -> 170), stage 2 429 of 1,235 (34.7%)
+    -> 326 of 1,199 (27.2%). The sound itself: the same YM bytes reach the Z80; a recording of a stage start matches
+    the old build's one frame earlier (spectra 0.987, as close as whole frames allow), the old build having lost a
+    frame in the stage-start hold that the new one doesn't. A flush before the tick's PCM part (`ym_pcm`, `$11CC02`)
+    keeps the music's writes ahead of its sample-ring flags, as they were.
+    Checked: `test_sound_scan.py` (400 random request/cache bitmaps: the YM writes queued are the model's, in and out
+    of the tick, RAM the same), `test_terrain.py` (600 random camera moves and snaps: RAM identical to the C's),
+    `test_ab.py --z80` (a new flag: the Z80 drains the ring at once and the ring's bytes are compared too) from six
+    stage 1-2 snapshots, 300 updates each with random input: RAM, VDP writes and YM ring bytes identical. Stages 1-6
+    x 1P/co-op/Firebrand benched with no fault.
+
+123. **Stage 6's skulls all wake** (`skull.c` `bind`, Fixed 52). Found while profiling stage 6's stalls: every call of
+    `skull_update` there set its skull up from scratch. `skull.c` keeps the arcade's slot image for 8 skulls; stage 6
+    has 11 (stage 5 has 6). A skull with no record took a free one, else the first: with all 8 held by live skulls,
+    the 9th and later ones that came near Arthur took the first record from each other on every update, each was
+    set up asleep again, and none of them ever woke (from the stage 6 snapshot of the walk, 6 updates with Arthur
+    next to skulls 37-39: none woke; now all three do, as in the arcade). A sleeping skull's image is only what its
+    first update puts there (it doesn't move until it wakes), so now a skull with no record takes a free one, else
+    one held by a sleeping skull, and one already marked asleep (`+7` = 0, `+8` = `$5A`) has its image built and
+    its first update run again before the wake test. Stage 5 is unchanged (`test_ab.py`, 24 snapshots, RAM and VDP
+    writes identical). Stage 6 holds more frames now (the walks of the Open entry, jumps every 50/60/70 frames: 485
+    of 680 moving frames held -> 548 of 676), the woken skulls being the work the arcade does. Their x/y steps and
+    the write-back to the slot are long operations now (the 24-bit x is the top of the long at +6, y the low 24 bits
+    of the one at +8): ~0.8 estimated lines less an update with three awake, the same RAM and VDP writes (`test_ab.py`,
+    300 updates from 72 stage 5-6 snapshots, 1P, co-op and Firebrand).
 
 ## Matching (audited)
 
@@ -1524,6 +1606,53 @@ They stay as they are; each note says why.
   picture is shown (no free VRAM to hold both) and a refill under a frame, for a case only a teleport reaches.
 
 ## Open
+
+- **Scrolling stalls in busy stretches** (V0.8.6 report, ROBOT-RANDOM: "worse on the second level"; Fixed 122 took
+  the sound restore's and the collision ring's spikes out). Walking right with jumps, 1P, 1,200 frames
+  (`tools/re/stall_walk.py <rom> <stage>`, on an `update_probe.py` copy; three walks, jumps every 50/60/70 frames):
+  the camera moves every frame but the picture is held (Fixed 100, `pace.c`) on 9.9% of those frames in stage 1 (was
+  14.7%) and 27.2% in stage 2 (was 34.7%); the numbers move a lot with the path. An update starts in VBlank
+  and uploads the sprite table and scroll ~24 lines in; one over a frame makes the next start late, and from line 241
+  the uploads would run into the picture, so the frame is held. Stage 1's updates now take a median 240 lines (p90
+  259) of the 262; stage 2's 243 (p90 270), so its stalls are its load rather than spikes. What's left of stage 2's
+  long updates (`stall_walk.py CALLS=1` on a `call_probe.py` copy): the enemy sprite build (`$A3E8` -> `$92A0`, 22
+  lines, 42 in the longest tenth), the enemy pass (`$A3CC`, 44), `$A404` (22), `$A42C` (18), the sound tick (15),
+  the plane column streamer (`$5070`, 12). Getting stage 2 under a frame means another ~10% off those; stage 1's
+  50-frame walk didn't improve, so its long updates there are the same kinds.
+  Tried and dropped: the sprite table and scroll uploaded right after `$6938` (Arthur's frame) instead of after the
+  ten or so routines before them, and frames held only from line 248 on. Over six snapshots of each stage and mode,
+  `test_ab.py --vdpmem` found the same VRAM, CRAM and VSRAM, except in Firebrand's Quest, where `fb_sat`'s HUD icon was
+  then cleared by the HUD rows. The upload went up a median 12 lines after the start (at most ~20), but the walks held
+  as many frames as before (stage 1 297 -> 268, stage 2 326 -> 371 over the three walks). Most of stage 2's held
+  frames come after an update that ran past the VBlank: the next one starts in the picture. Only less work per
+  update helps there.
+  Stage 2's remaining work is spread thin (`uc_profile.py`: the largest single pieces are the enemy pass's slot loop
+  and handlers, 1-4 lines each, already table-driven since Fixed 82). `item_guard` (~3 lines with an item out) is
+  cheaper now; the Petite Devils' handler (~4 lines each, a byte-level port of the arcade's) and the pad routine (~3)
+  are what's left of the port's own code.
+  The long tail was mostly the sound driver: a tick that loads a voice sends ~150 YM writes, each through a register
+  save, the cache routine and the write queue (~460 cycles a write), and the queue's flush checked for a full ring on
+  each one. Both are one loop each now (`speed.s` `seq_writes`, `ym_flush`): the longest updates of the walks went
+  from ~440-490 lines to ~340-370 (stage 1, stage 2). The held-frame counts barely moved (stage 1 228 -> 280, stage 2
+  302 -> 271): the runs diverge after ~200 updates, and before that the new build is never slower. The restore's sends now go straight into the buffer from `scan_fast` (a lowest-bit
+  table instead of a bit loop) and `seq_writes` lost its per-write count and table loads: restore-heavy updates ~231
+  -> ~205 and ~242 -> ~215 lines, a voice load ~286 -> ~275.
+  Then the two passes over the 30 `$FFE000` objects (`$9B52`, `$9D66`; `speed.s` `obj_pass1`/`obj_pass2`): all 30 are
+  live in stage 2, most waiting off the screen, and each went through its handler's chain of compares to a 64 px
+  view test. That test is inline now (~7 estimated lines a stage 2 update). The stage 2 walks: frames held with the
+  camera moving 337 of 1,195 (28%) -> 107 of 1,221 (9%); update median 241-242 -> 237-239 lines, p90 266-269 ->
+  257-260.
+  Stage 3's copy of the first pass (`$106D10`, `obj_pass3`) the same way: stage 3's walks (jumps every 50 and 70
+  frames) held 584 moving frames of 1,307 instead of 640 of 1,298. Walks of the other stages (1,200 frames, jumps every
+  60): stage 1 118 of 984 held, stage 3 322 of 667, stage 4 3 of 111, stage 5 27 of 449, stage 6 150 of 227.
+  Then `ch6_req` (a sample's channel 6 restore requests at once), a tighter `scan_fast` entry loop and the enemy
+  passes' slot heads: stage 3's walks 522 of 1,320 held, stage 6's 329 of 455 (was 337 of 449). Stage 6's enemy pass
+  is still ~112 lines an update on the console, spread over handlers that already have their fast paths (the
+  dragon's nodes, the skulls, the type-5 copies, ~10 lines of the slot loop itself).
+  Stage 6's own copy of the object pass (inline at `$111248`, `obj_pass6`) took the inline view test too: the walks'
+  update median 256-260 -> 250-255 lines, but the frames held stayed (557 of 672 moving): stage 6's p90 is ~320,
+  the long updates (the woken skulls, Fixed 123, the dragon and the Satans) hold the frames, and each remaining
+  piece is 1-3 lines.
 
 - **V0.7.3 reports** (metalcandyman, itch.io, 1P, Genesis Plus GX, both loops; 12 screenshots):
   1. Fixed 109. Loop 2: before Astaroth the whole screen shows garbage for a moment, then Arthur is stuck, Astaroth never

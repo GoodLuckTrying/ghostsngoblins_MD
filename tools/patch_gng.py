@@ -676,6 +676,32 @@ def install_vd_mirror(rom, sym):
 def install_speed(rom, sym):
     """Co-op speed (speed.s; Fixed 82): slot loops in fewer cycles, the same RAM and VDP writes."""
     jmp = lambda a: b'\x4e\xf9' + be32(a)
+    # the sound driver's YM writes: buffered during its tick, one bus request at the end
+    # ... and the sequencer's writes in one loop, the cache's common case inline
+    # stages 2-6: the two passes over the $FFE000 objects, the off-screen wait inline
+    expect(rom, 0x9B52, bytes.fromhex('48e70f9e0c79000200ffcd78'), 'object pass 1')
+    put(rom, 0x9B52, jmp(sym['obj_pass1']))
+    expect(rom, 0x9D66, bytes.fromhex('48e7fff847f900ffb140'), 'object pass 2')
+    put(rom, 0x9D66, jmp(sym['obj_pass2']))
+    expect(rom, 0x106D10, bytes.fromhex('48e70f9e0c79000200ffcd78'), 'object pass, stage 3')
+    put(rom, 0x106D10, jmp(sym['obj_pass3']))
+    expect(rom, 0x111248, bytes.fromhex('47f900ffce0036b900ff9100'), 'object pass, stage 6')
+    put(rom, 0x111248, jmp(sym['obj_pass6']))
+    expect(rom, 0x11CA40, bytes.fromhex('48e7e08041f900ff86507032'), 'channel 6 restore requests')
+    put(rom, 0x11CA40, jmp(sym['ch6_req']))
+    expect(rom, 0x11C8FC, bytes.fromhex('70001019720012197400141948e71c80'), 'sequencer write loop')
+    put(rom, 0x11C8FC, jmp(sym['seq_writes']))
+    expect(rom, 0x11C6E6, bytes.fromhex('40e746fc2700'), 'sound tick entry')
+    put(rom, 0x11C6E6, jmp(sym['ym_begin']))
+    expect(rom, 0x11C736, bytes.fromhex('4cdf3fff46df4e75'), 'sound tick exit')
+    put(rom, 0x11C736, jmp(sym['ym_end']))
+    expect(rom, 0x11CC02, bytes.fromhex('4a3900ff83c0'), 'sound tick PCM part')
+    put(rom, 0x11CC02, jmp(sym['ym_pcm']))
+    expect(rom, 0x11CB5C, bytes.fromhex('48e71c803a3c0fff'), 'YM queue write')
+    put(rom, 0x11CB5C, jmp(sym['ym_q']) + bytes.fromhex('4e71'))
+    # ... and the restore after a sound effect visits only the set request bits
+    expect(rom, 0x11CADC, jmp(sym['sound_scan']), 'sound restore scan')
+    put(rom, 0x11CADC, jmp(sym['scan_fast']))
     # stage 1-2 sprite build ($B258): empty and off-screen slots straight to the next
     expect(rom, 0xB282, bytes.fromhex('300432077401'), 'stage 1-2 build slot loop top')
     put(rom, 0xB282, jmp(sym['spr12_top']))
@@ -902,7 +928,12 @@ def install_bossart(rom, sym):
     # stage 5's skulls drawn as the arcade's (type 9 there), and both their and
     # the devils' deaths with the burst
     expect(rom, 0x107642, bytes.fromhex('0c420003'), 'type 9 frame count')
-    put(rom, 0x107642, bytes.fromhex('0c42000b'))
+    put(rom, 0x107642, bytes.fromhex('0c42000e'))
+    # the dragon's fire animated with the arcade's fireball (t9_frames 11-13)
+    expect(rom, 0x107576, bytes.fromhex('39400002426c001e'), 'type 9 move: y, frame 0')
+    put(rom, 0x107576, jsr(sym['fire_anim']) + b'\x4e\x71')
+    expect(rom, 0x107522, bytes.fromhex('426c001e'), 'type 9 set-up: frame 0')
+    put(rom, 0x107522, b'\x4e\x71' * 2)
     for at, old, new in ((0x10764E, 0x23CA3C, 't9_offs'), (0x107658, 0x23CA18, 't9_frames')):
         expect(rom, at, be32(old), 'type 9 frame tables')
         put(rom, at, be32(sym[new]))
@@ -1161,13 +1192,24 @@ def install_big_man_edge(rom, sym):
     # every hit. Now every stage but the final room, as their hit points.
     expect(rom, 0x11B9DE, bytes.fromhex('0c390001' '00ffc512' '6628'), 'Big Man hit pause stage test')
     put(rom, 0x11B9DE, bytes.fromhex('0c390006' '00ffc512' '6728'))
+    # their animations ($11B822: d0 = the animation, 0 walk, 2 and 4 the pauses, 6 the throw, 8 the throw
+    # down, 10 hit; start table $1237E0, a facing-right and a facing-left word each). The picker took the
+    # table's byte offset as d0 + 2 * side, half of what its callers count in: only the walk was its own,
+    # the throw was a pause of the other facing (and kept on while it walked), the throw down and the
+    # pauses the wrong poses. Now 2 * (d0 + side). The hit ($11B618, $11B624) turned the facing round and
+    # back around its pick to land on a pose of its facing; with the right entry it keeps its facing.
+    expect(rom, 0x11B822, bytes.fromhex('7200122c001802410001d241d041'), 'Big Man animation picker')
+    put(rom, 0x11B822, bytes.fromhex('7201' 'c22c0018' 'd041' 'd040' '4e714e71'))   # moveq #1,d1 / and.b 24(a4),d1 / add.w d1,d0 / add.w d0,d0
+    for a in (0x11B618, 0x11B624):
+        expect(rom, a, bytes.fromhex('0a2c00010018'), 'Big Man hit facing swap')
+        put(rom, a, bytes.fromhex('4e714e714e71'))
     # their shots (shot type 3, pool pass $ACB8; arcade projectile type 3, $FEBE: move, animate, the range test
     # $8F62 only): the port also took one out after 120 frames (+33)
     expect(rom, 0xAD4C, bytes.fromhex('532c00216772'), 'type 3 shot life')
     put(rom, 0xAD4C, bytes.fromhex('4e714e714e71'))
 
 
-VERSION = 'V0.8.6 ALPHA'         # the features build's, in its header (src_patch/common.h)
+VERSION = 'V0.8.7 ALPHA'         # the features build's, in its header (src_patch/common.h)
 
 FRAME = 0x200                  # 32x32 4bpp, 16 tiles column-major
 MAXIMO_A = 0x109E2             # bank A: boot-time copy of A0..A10, loaded to VRAM $6000

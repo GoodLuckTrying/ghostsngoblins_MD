@@ -112,8 +112,10 @@ u16 bm_shot_attr(u16 attr)
 #define CR_T0    0x320
 #define CR_T1    0x398
 #define NCR      12
-static const u16 cr_base[NCR] = { 0x6B8, 0x6BC, 0x6C0, 0x6C4, 0x6D0, 0x6D4, 0x6D8, 0x79A, 0x79E,
-                                   0x6AB, 0x6AF, 0x6B3 };
+#define CR_LIST(X) X(0, 0x6B8) X(1, 0x6BC) X(2, 0x6C0) X(3, 0x6C4) X(4, 0x6D0) X(5, 0x6D4) X(6, 0x6D8) \
+                   X(7, 0x79A) X(8, 0x79E) X(9, 0x6AB) X(10, 0x6AF) X(11, 0x6B3)
+#define SLOT_V(s, v) v,
+static const u16 cr_base[NCR] = { CR_LIST(SLOT_V) };
 static u16 cr_tile[NCR];                /* the crow bank tile a slot holds, 0: none */
 static u16 cr_used[NCR];                /* the build that last drew it */
 static u16 cr_build;
@@ -130,7 +132,13 @@ const u8 crow_blue[32 * 32] = { 1 };    /* filled by tools/patch_gng.py */
 #define SK_T1    0x544
 #define NSK      8
 extern const u16 *const skull_pieces;
-const u16 sk_base[NSK] = { 0x6A0, 0x24D, 0x79E, 0x7CC, 0x6A4, 0x6D0, 0x6D4, 0x6D8 };
+/* the dragon's fire (bossart.c t9_frames 11-13): its 3 pieces' virtual tiles,
+ * art dfire_pieces, through the same slots */
+#define F9_T0    0x544
+#define F9_T1    0x550
+extern const u16 *const dfire_pieces;
+#define SK_LIST(X) X(0, 0x6A0) X(1, 0x24D) X(2, 0x79E) X(3, 0x7CC) X(4, 0x6A4) X(5, 0x6D0) X(6, 0x6D4) X(7, 0x6D8)
+const u16 sk_base[NSK] = { SK_LIST(SLOT_V) };
 /* for skull_hook (the RAM here keeps its place; cr_used follows cr_build) */
 u8 *const sk_map_p = sk_map;
 u16 *const sk_build_p = &cr_build;
@@ -162,20 +170,28 @@ static u8 ch_live(void)
 }
 
 /* the channels a 4-tile slot at v overlaps */
+#define CH1(v) ((v) < 0x7A0 && (v) + 4 > 0x798)
+#define CH2(v) ((v) < 0x6D8 && (v) + 4 > 0x6D0)
 static u8 ch_mask(u16 v)
 {
-    return (v < 0x7A0 && v + 4 > 0x798 ? 1 : 0) | (v < 0x6D8 && v + 4 > 0x6D0 ? 2 : 0);
+    return (CH1(v) ? 1 : 0) | (CH2(v) ? 2 : 0);
 }
+
+/* the slots of each table on channel 1's and channel 2's tiles (constants:
+ * the tables are) */
+#define SLOT_CH1(s, v) (CH1(v) << (s)) |
+#define SLOT_CH2(s, v) (CH2(v) << (s)) |
+#define CR_CH1 (CR_LIST(SLOT_CH1) 0)
+#define CR_CH2 (CR_LIST(SLOT_CH2) 0)
+#define SK_CH1 (SK_LIST(SLOT_CH1) 0)
+#define SK_CH2 (SK_LIST(SLOT_CH2) 0)
 
 /* the slots of base[0..n) on a live channel's tiles */
 static u16 ch_blocked(const u16 *base, int n, u8 live)
 {
-    u16 blk = 0;
-    int s;
-    if (live)
-        for (s = 0; s < n; s++)
-            if (ch_mask(base[s]) & live) blk |= 1 << s;
-    return blk;
+    u16 blk = base == sk_base ? (live & 1 ? SK_CH1 : 0) | (live & 2 ? SK_CH2 : 0)
+                              : (live & 1 ? CR_CH1 : 0) | (live & 2 ? CR_CH2 : 0);
+    return blk & ((1 << n) - 1);
 }
 
 /* stageend.s se_items, each update before the item objects' */
@@ -246,7 +262,7 @@ u16 crow_attr(u16 attr)
 u16 skull_attr(u16 attr)
 {
     u16 t = attr & 0x7FF;
-    if ((t < CR_T0 || t >= CR_POSE) && (t < SK_T0 || t >= SK_T1)) {
+    if ((t < CR_T0 || t >= CR_POSE) && (t < SK_T0 || t >= SK_T1) && (t < F9_T0 || t >= F9_T1)) {
         map_set(t, 0xFF);
         return attr;
     }
@@ -263,7 +279,8 @@ void bm_vblank(void)
         for (s = 0; s < NCR; s++)
             if ((cr_pend & (1 << s)) && cr_tile[s]) {
                 u16 t = cr_tile[s];
-                dma_vram(t >= SK_T0 ? (u32)skull_pieces + (u32)(t - SK_T0) * 32
+                dma_vram(t >= F9_T0 ? (u32)dfire_pieces + (u32)(t - F9_T0) * 32
+                         : t >= SK_T0 ? (u32)skull_pieces + (u32)(t - SK_T0) * 32
                          : t >= CR_POSE ? (u32)crow_blue + (u32)(t - CR_POSE) * 32
                          : CR_ART + (u32)(t - CR_T0) * 32, 128, base[s] * 32);
             }
